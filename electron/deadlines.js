@@ -150,6 +150,13 @@ function analyze(docs) {
       if (!ds.length && sents[i + 1] && sents[i + 1].length < 60 && !RE_WORK.test(sents[i + 1])) {
         ds = datesIn(sents[i + 1], ref, dated).map((d) => Object.assign(d, { at: d.at + s.length + 1 }));
       }
+      // …or a line that is nothing but a date right before it: CSE 1321's
+      // "Tuesday Dec 08, 01:00 PM – 03:00 PM. Final exam will open at 12:30 PM…"
+      if (!ds.length && i && !RE_WORK.test(sents[i - 1])) {
+        const pd = datesIn(sents[i - 1], ref, dated);
+        const rest = pd.reduce((t, d) => t.replace(d.text, ''), sents[i - 1]).replace(/[^a-z]/gi, '');
+        if (pd.length === 1 && rest.length <= 4) ds = [Object.assign(pd[0], { at: s.length, endAt: s.length })];
+      }
       if (!ds.length) return;
       if (!CUE.test(s) && s.length > 110) return;   // long prose that merely mentions both
 

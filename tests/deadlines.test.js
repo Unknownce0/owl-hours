@@ -42,3 +42,19 @@ test('"before you take the Test 1" makes a do-first task', () => {
 test('a length is not a date', () => {
   assert.equal(deadlines.datesIn('The video is 10 minutes and 39 seconds long', new Date(2026, 8, 1)).length, 0);
 });
+
+test('a date on its own line before "Final exam will open…" is the exam\'s date (CSE 1321 final)', () => {
+  const r = deadlines.analyze([{
+    ou: '1', src: 'announcement', where: 'x',
+    posted: new Date(2026, 10, 29, 14, 13).toISOString(),   // Sun Nov 29 2026
+    text: 'Nov 30 - Dec 7, 2026, final exams begin Dec 8.\nModule 7 Review. Quiz 9 due Dec 6, Quiz 10 due Dec 7.\n' +
+          'Tuesday Dec 08, 01:00 PM – 03:00 PM. Final exam will open at 12:30 PM and close at 3:30 PM Eastern Standard Time.\n' +
+          'Your lab final is this week. Good Luck'
+  }]);
+  const f = r.filter((x) => /final/i.test(x.name));
+  assert.equal(f.length, 1, 'one final exam, not the exam period in the title');
+  const d = new Date(f[0].d);
+  assert.deepEqual(day(d), [2026, 12, 8]);
+  assert.equal(d.getHours(), 13);
+  assert.ok(r.some((x) => x.name === 'Quiz 10'));
+});
