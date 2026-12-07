@@ -22,8 +22,11 @@ const LEAD = new Set(['a', 'an', 'the', 'your', 'our', 'my', 'this', 'that', 'th
   'new', 'please', 'then', 'also', 'must', 'should', 'you', 'we', 'i', 'it', 'upcoming', 'following', 'weekly', 'normal']);
 const ORDINAL = { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5, next: 'next', last: 'last', final: 'last' };
 
+// "Final Exam is Open (Mon. 12/7- Fri. 12/11)": a day or month cut short with a
+// period isn't the end of a sentence
+const ABBR = /\b(mon|tues?|wed|thur?s?|fri|sat|sun|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.(?=\s*[\w(])/gi;
 function sentences(text) {
-  return String(text || '')
+  return String(text || '').replace(ABBR, '$1')
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.trim())
     .filter((s) => s.length >= 8 && s.length <= 450);
@@ -97,6 +100,12 @@ function datesIn(s, ref, weekdaysOk = true) {
     // a range across days ends when it closes; "2:20 – 3:50 PM" starts at 2:20
     const sameDay = r.end && r.end.date().toDateString() === r.start.date().toDateString();
     const c = r.end && !sameDay ? r.end : r.start;
+    // "Mon 12/7 – Fri 12/11" is open from the first day (its start, if no time is given)
+    let opens = null;
+    if (r.end && !sameDay) {
+      opens = r.start.date();
+      if (!r.start.isCertain('hour')) opens.setHours(0, 0, 0, 0);
+    }
     const hasDay = r.start.isCertain('day') || r.start.isCertain('weekday');
     const midnight = /midnight/i.test(r.text);
     if (!hasDay) {
@@ -114,7 +123,7 @@ function datesIn(s, ref, weekdaysOk = true) {
     // "midnight on Sunday" and "Sunday" alone both mean the end of Sunday
     if (midnight) { d.setHours(23, 59, 0, 0); timed = 1; }
     else if (!timed) d.setHours(23, 59, 0, 0);
-    out.push({ d, timed, at: r.index, endAt: r.index + r.text.length, text: r.text });
+    out.push({ d, timed, opens, at: r.index, endAt: r.index + r.text.length, text: r.text });
   }
   return out;
 }
@@ -160,6 +169,22 @@ function analyze(docs) {
       if (!ds.length) return;
       if (!CUE.test(s) && s.length > 110) return;   // long prose that merely mentions both
 
+      // "opens Monday 12/7 and closes Friday 12/11": one window, not two deadlines;
+      // "opens Monday 12/7" alone says when it opens, not when it's due
+      const OPENW = /\b(opens?|open (?:on|from)|available|begins?|starts?)\b/i, CLOSEW = /\b(clos(?:e|es|ed|ing)|due|until|through|thru|ends?|by|deadline)\b/i;
+      for (let k = 0; k < ds.length; k++) {
+        const lead = s.slice(k ? ds[k - 1].endAt : 0, ds[k].at);
+        if (ds[k].opens || !OPENW.test(lead) || CLOSEW.test(lead)) continue;
+        const nx = ds[k + 1];
+        if (nx && !nx.opens && CLOSEW.test(s.slice(ds[k].endAt, nx.at))) {
+          nx.opens = new Date(ds[k].d); if (!ds[k].timed) nx.opens.setHours(0, 0, 0, 0);
+          nx.at = ds[k].at; ds.splice(k, 1);
+        } else if (!nx) {
+          ds[k].onlyOpens = true;
+          if (!ds[k].timed) ds[k].d.setHours(0, 0, 0, 0);
+        }
+      }
+
       ds.forEach((d, k) => {
         const from = k ? ds[k - 1].endAt : 0;
         let named = ph.filter((p) => p.at >= from && p.at < d.at);
@@ -167,9 +192,10 @@ function analyze(docs) {
         // "Lab 1 and Lab 2 for your lab class": a bare word next to numbered ones is just talk
         if (named.some((p) => /\d/.test(p.name))) named = named.filter((p) => /\d/.test(p.name));
         else named = named.slice(-1);
-        named.forEach((p) => out.push(Object.assign({}, base, {
-          kind: 'due', name: p.name, ordinal: p.ordinal, d: d.d.toISOString(), timed: d.timed,
-        })));
+        named.forEach((p) => out.push(Object.assign({}, base, d.onlyOpens
+          ? { kind: 'opens', name: p.name, ordinal: p.ordinal, opens: d.d.toISOString(), timed: d.timed }
+          : { kind: 'due', name: p.name, ordinal: p.ordinal, d: d.d.toISOString(), timed: d.timed,
+              opens: d.opens ? d.opens.toISOString() : null })));
       });
     });
   }

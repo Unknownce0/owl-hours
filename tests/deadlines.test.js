@@ -58,3 +58,43 @@ test('a date on its own line before "Final exam will open…" is the exam\'s dat
   assert.equal(d.getHours(), 13);
   assert.ok(r.some((x) => x.name === 'Quiz 10'));
 });
+
+test('"Final Exam is Open (Mon. 12/7- Fri. 12/11)" is one window, due Friday (DANC final)', () => {
+  const r = deadlines.analyze([{
+    ou: '1', src: 'announcement', where: 'Final Exam is Open (Mon. 12/7- Fri. 12/11)',
+    posted: new Date(2026, 11, 6, 9, 0).toISOString(),       // Sun Dec 6 2026
+    text: 'Final Exam is Open (Mon. 12/7- Fri. 12/11).\nThe Final Exam is open from Monday 12/7 through Friday 12/11 at 11:59 PM.'
+  }]);
+  assert.ok(r.length >= 1);
+  for (const x of r) {
+    assert.equal(x.kind, 'due');
+    assert.deepEqual(day(new Date(x.d)), [2026, 12, 11], 'closes Friday, not Monday');
+    assert.deepEqual(day(new Date(x.opens)), [2026, 12, 7], 'opens Monday');
+  }
+});
+
+test('"opens Monday … and closes Friday" joins into one window', () => {
+  const r = deadlines.analyze([{
+    ou: '1', src: 'announcement', where: 'x', posted: new Date(2026, 11, 6).toISOString(),
+    text: 'The final exam opens Monday, December 7 and closes Friday, December 11 at 11:59 PM.'
+  }]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(day(new Date(r[0].opens)), [2026, 12, 7]);
+  assert.deepEqual(day(new Date(r[0].d)), [2026, 12, 11]);
+});
+
+test('"Quiz 5 opens Monday 12/7" says when it opens, not that it is due', () => {
+  const r = deadlines.analyze([{
+    ou: '1', src: 'announcement', where: 'x', posted: new Date(2026, 11, 6).toISOString(),
+    text: 'Quiz 5 opens Monday 12/7.'
+  }]);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].kind, 'opens');
+  assert.equal(r[0].d, undefined);
+  assert.equal(new Date(r[0].opens).getHours(), 0);
+});
+
+test('a "Mon." in the middle of a line does not end the sentence', () => {
+  assert.deepEqual(deadlines.sentences('Final Exam is Open (Mon. 12/7- Fri. 12/11). Good luck everyone.'),
+    ['Final Exam is Open (Mon 12/7- Fri 12/11).', 'Good luck everyone.']);
+});

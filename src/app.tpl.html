@@ -592,7 +592,7 @@ buildModel();
 function allItems(){
   return items.concat(todos.map(function(t){
     return { key:"todo|"+t.id, course:t.course||"", type:"todo", name:t.name, exam:t.kind === "exam",
-             due:t.due?new Date(t.due):null, opens:null, url:t.url||null, status:null,
+             due:t.due?new Date(t.due):null, opens:t.opens?new Date(t.opens):null, url:t.url||null, status:null,
              points:null, stale:false, todo:true, tid:t.id };
   }));
 }
@@ -986,12 +986,14 @@ function renderAgenda(){
       var title = j.type === "found" ? r.name : (it ? it.name : r.name);
       var href = it && itemUrl(it) ? itemUrl(it) : r.url ? "https://kennesaw.view.usg.edu"+r.url : null;
       var when = esc(fmtDay(x.d,true))+(j.timed ? " · "+esc(fmtClock(x.d)) : "");
+      /* "open Mon, Dec 7 – Fri, Dec 11": the window, not just its last day */
+      var win = j.opens && j.opens < x.d ? 'open <b>'+esc(fmtDay(j.opens,true))+'</b> – <b>'+when+'</b>' : null;
       var line;
       if(j.type === "differs") line = '<div class="s"><span class="status hot">Date differs</span></div>'+
-        '<div class="s">Your teacher says <b>'+when+'</b>'+(it.due ? ' · D2L says '+esc(fmtDay(it.due,true)) : ' · D2L gives no date')+'</div>';
+        '<div class="s">Your teacher says '+(win || '<b>'+when+'</b>')+(it.due ? ' · D2L says '+esc(fmtDay(it.due,true)) : ' · D2L gives no date')+'</div>';
       else if(j.type === "before") line = '<div class="s"><span class="status hot">Do first</span></div>'+
         '<div class="s">Before '+esc(j.target.name)+', '+when+'</div>';
-      else line = '<div class="s">'+esc(fmtDay(x.d,true))+' · '+(j.timed ? esc(fmtClock(x.d)) : "no time given")+'</div>';
+      else line = '<div class="s">'+(win ? 'Open '+win.replace(/^open /,"") : esc(fmtDay(x.d,true))+' · '+(j.timed ? esc(fmtClock(x.d)) : "no time given"))+'</div>';
       var src = (r.src === "announcement" ? "Announcement: " : "Class page: ") + r.where;
       var t2 = href ? '<a class="t" href="'+esc(href)+'" target="_blank" rel="noopener">'+esc(title)+'</a>' : '<span class="t">'+esc(title)+'</span>';
       return '<div class="srow">'+capHTML(shown,{size:"xs"})+'<div>'+t2+'<div style="margin-top:3px">'+courseTag(byId[r.ou])+'</div>'+line+
@@ -2262,13 +2264,21 @@ function judge(r, all){
     if(task && (isDone(task) || (task.due && task.due <= by))) return null;
     return {type:"before", item:task, target:target, d:by, timed:!target.allDay};
   }
+  var op = r.opens ? new Date(r.opens) : null;
+  if(op && isNaN(op)) op = null;
+  /* "Quiz 5 opens Monday": not a deadline, only when the item opens */
+  if(r.kind === "opens"){
+    if(!op || !r.ordinal && !/\d/.test(r.name) && !/final|midterm/i.test(r.name)) return null;
+    var mo = pickMatch(matchesFor(r, r.name, all), {ordinal:r.ordinal, posted:r.posted});
+    return mo && !isDone(mo) ? {type:"known", item:mo, opens:op} : null;
+  }
   var d = new Date(r.d);
   if(isNaN(d) || d.getTime() < TODAY || d.getTime() > TERM_END) return null;
   var m = pickMatch(matchesFor(r, r.name, all), r);
   if(m){
     if(isDone(m)) return null;
-    if(m.due && Math.abs(m.due.getTime() - d.getTime()) <= near) return {type:"known", item:m};
-    return {type:"differs", item:m, d:d, timed:!!r.timed};
+    if(m.due && Math.abs(m.due.getTime() - d.getTime()) <= near) return {type:"known", item:m, opens:op};
+    return {type:"differs", item:m, d:d, timed:!!r.timed, opens:op};
   }
   /* no item by that name: something D2L lists on that day of the same sort
      is probably it, unless both carry their own number ("Lab 6" ≠ "Assignment 3") */
@@ -2278,7 +2288,22 @@ function judge(r, all){
     if(numbered && NUMBERED.test(i.name)) return false;
     return Math.abs(i.due.getTime() - d.getTime()) <= near && FOUND_FITS[wt].indexOf(kindOf(i)) >= 0;
   });
-  return same ? null : {type:"found", d:d, timed:!!r.timed};
+  return same ? null : {type:"found", d:d, timed:!!r.timed, opens:op};
+}
+/* D2L often lists a final with only its closing time. When an announcement
+   gives the window ("Final Exam is Open (Mon. 12/7 - Fri. 12/11)") and its
+   end matches, the item opens when the teacher says, so it shows "Opens Mon"
+   until then instead of looking ready early. */
+function teacherOpens(){
+  if(!DESKTOP) return;
+  var all = allItems();
+  foundState().results.forEach(function(r){
+    if(!r.opens || !byId[r.ou] || ui.off[r.ou] || !r.name) return;
+    var j = judge(r, all);
+    if(!j || j.type !== "known" || !j.opens || j.item.todo) return;
+    var it = j.item;
+    if(!it.opens && (!it.due || j.opens < it.due)){ it.opens = j.opens; it.opensFrom = "teacher"; }
+  });
 }
 function foundList(){
   if(!DESKTOP) return [];
@@ -2308,6 +2333,7 @@ function addFound(k){
   var nm = x.j.item ? x.j.item.name : x.r.name;
   if(x.j.type === "before") nm += " (before " + x.j.target.name + ")";
   todos.push({ id:Date.now().toString(36), name:nm, course:x.r.ou, due:x.d.toISOString(),
+               opens:x.j.opens ? x.j.opens.toISOString() : null,
                kind:x.j.type === "found" ? workType(x.r.name) : null, foundKey:k,
                url: x.r.url ? "https://kennesaw.view.usg.edu"+x.r.url : null });
   save(K.todos, todos);
@@ -2318,12 +2344,12 @@ function runScan(force, done){
   if(!DESKTOP || !window.owl.scanCourses || scanning || isEmpty) return done(null);
   var st = foundState();
   /* results from an older reader are redone at once rather than in 12 hours */
-  if(!force && st.at && st.v === 2 && Date.now() - st.at < SCAN_EVERY) return done(null);
+  if(!force && st.at && st.v === 3 && Date.now() - st.at < SCAN_EVERY) return done(null);
   scanning = true;
   window.owl.scanCourses(courses.map(function(c){ return c.id; })).then(function(r){
     scanning = false;
     st = foundState();
-    if(r && r.ok){ st.results = r.results; st.stats = r.stats; st.at = Date.now(); st.err = null; st.v = 2; }
+    if(r && r.ok){ st.results = r.results; st.stats = r.stats; st.at = Date.now(); st.err = null; st.v = 3; }
     else st.err = r && r.needLogin ? "signin" : (r && r.error) || "failed";
     save(K.found, st);
     if(r && r.ok && ui.view === "agenda") show("agenda", true);
@@ -2616,6 +2642,7 @@ function show(v, keepScroll){
      still open, so the web version can reach its grabber. */
   var welcome = isEmpty && v !== "sync" && v !== "settings";
   ui.view = v; save(K.ui,ui);
+  if(!welcome) teacherOpens();
   document.getElementById("v-welcome").classList.toggle("hidden", !welcome);
   VIEWS.forEach(function(n){
     document.getElementById("v-"+n).classList.toggle("hidden", welcome || n!==v);
